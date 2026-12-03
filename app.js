@@ -4,7 +4,7 @@
   'use strict';
 
   const KEY = 'akkurish-mock-v1';
-  const { categories: CATS, dishes: DISHES, addons: ADDONS, hero: HERO } = window.MENU;
+  const SEED = window.MENU;
   const FEE = 500;
   const FREE_FROM = 7000;
   const PICKUP = 'Желтоксан, 12';
@@ -18,8 +18,20 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = (n) => Math.round(n).toLocaleString('ru-RU').replace(/\s/g, ' ') + ' ₸';
   const hhmm = (ts) => new Date(ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-  const dish = (id) => DISHES.find((d) => d.id === id);
-  const addon = (id) => ADDONS.find((a) => a.id === id);
+  /* Меню живёт в состоянии: его меняет раздел «Меню» на экране ресторана. */
+  const dish = (id) => state.menu.dishes.find((d) => d.id === id);
+  const addon = (id) => state.menu.addons.find((a) => a.id === id);
+  const shown = () => state.menu.dishes.filter((d) => !d.hidden);
+  const cats = () => state.menu.categories.filter((c) => shown().some((d) => d.cat === c.id));
+  const promoSet = () => { const d = dish('syrdarya'); return d && !d.hidden && d.old ? d : null; };
+  const dishAddons = (d) => (d.addons || []).map(addon).filter(Boolean);
+  const NOPH = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="#26282B"/><g fill="none" stroke="#6A6D72" stroke-width="2.5" stroke-linecap="round"><circle cx="48" cy="48" r="20"/><circle cx="48" cy="48" r="11"/></g></svg>');
+  const pic = (d, thumb) => (!d ? NOPH : d.img ? d.img : d.seed ? `img/${d.id}${thumb ? '-t' : ''}.jpg` : NOPH);
+  function seedMenu() {
+    const m = JSON.parse(JSON.stringify(SEED));
+    m.dishes.forEach((d) => { d.seed = true; d.out = !!d.out; d.hidden = false; d.addons = m.addons.map((a) => a.id); });
+    return m;
+  }
 
   const svg = (d, vb = '0 0 24 24') => `<svg viewBox="${vb}" aria-hidden="true">${d}</svg>`;
   const I = {
@@ -34,6 +46,9 @@
     right: svg('<path d="M9 5l7 7-7 7"/>'),
     down: svg('<path d="M6 9l6 6 6-6"/>'),
     close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+    up: svg('<path d="M6 15l6-6 6 6"/>'),
+    trash: svg('<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>'),
+    photo: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M4 17l5-4 4 3 3-2 4 3"/>'),
     pin: svg('<path d="M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>'),
     search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>'),
     alert: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/>'),
@@ -44,9 +59,10 @@
   /* ---------- Состояние ---------- */
   function mkItems(list) {
     return list.map(([id, qty, adds = []]) => {
-      const d = dish(id);
-      const unit = d.price + adds.reduce((s, a) => s + addon(a).price, 0);
-      return { id, name: d.name, addons: adds.map((a) => addon(a).name), raw: adds, qty, sum: unit * qty };
+      const d = SEED.dishes.find((x) => x.id === id);
+      const ad = (a) => SEED.addons.find((x) => x.id === a);
+      const unit = d.price + adds.reduce((s, a) => s + ad(a).price, 0);
+      return { id, name: d.name, addons: adds.map((a) => ad(a).name), raw: adds, qty, sum: unit * qty };
     });
   }
 
@@ -77,19 +93,19 @@
     return {
       v: 1, user: null, cart: [], cutlery: 2, promo: null, addrSaved: false, lang: 'ru',
       co: { mode: 'delivery', street: '', apt: '', entrance: '', floor: '', comment: '', name: '', when: 'asap', pay: 'kaspi', change: 'none' },
-      notif: { status: true, promo: true }, seq: 1049, orders: seedOrders(Date.now())
+      notif: { status: true, promo: true }, seq: 1049, orders: seedOrders(Date.now()), menu: seedMenu()
     };
   }
 
   function load() {
     try {
       const s = JSON.parse(localStorage.getItem(KEY));
-      if (s && s.v === 1 && Array.isArray(s.orders)) return s;
+      if (s && s.v === 1 && Array.isArray(s.orders)) { if (!s.menu) s.menu = seedMenu(); return s; }
     } catch (e) { /* хранилище недоступно или повреждено — начинаем заново */ }
     return fresh();
   }
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* без сохранения макет всё равно работает */ }
+    try { localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch (e) { return false; /* без сохранения макет всё равно работает */ }
   }
 
   let state = load();
@@ -98,12 +114,13 @@
     draft: null, promoErr: '', coErr: {}, langNote: false,
     login: { step: 'phone', phone: '', code: '', error: '', next: 'profile', resendAt: 0 },
     payTimer: 0, smsTimer: 0, toastTimer: 0, map: null,
-    op: { sel: null, pane: 'list', confirm: false, courier: null, arrived: null }
+    op: { sel: null, pane: 'list', confirm: false, courier: null, arrived: null, tab: 'orders',
+      adm: { sec: 'dishes', sel: null, draft: null, base: '', err: {}, confirm: null, next: null, q: '', saved: 0, note: '', lastDish: null } }
   });
   let ui = freshUi();
 
   /* ---------- Расчёты ---------- */
-  const unit = (it) => dish(it.id).price + it.addons.reduce((s, a) => s + addon(a).price, 0);
+  const unit = (it) => dish(it.id).price + it.addons.reduce((s, a) => s + (addon(a) ? addon(a).price : 0), 0);
   const qtyOf = (id) => state.cart.reduce((s, it) => s + (it.id === id ? it.qty : 0), 0);
   function totals() {
     const sub = state.cart.reduce((s, it) => s + unit(it) * it.qty, 0);
@@ -120,8 +137,9 @@
   const people = (n) => 'На ' + n + ' ' + (n === 1 ? 'человека' : 'человек');
 
   function addToCart(id, adds = [], qty = 1) {
-    if (dish(id).out) return false;
-    const a = [...adds].sort();
+    const d = dish(id);
+    if (!d || d.out || d.hidden) return false;
+    const a = adds.filter((x) => d.addons.includes(x) && addon(x)).sort();
     const key = id + '|' + a.join(',');
     const it = state.cart.find((x) => x.key === key);
     if (it) it.qty += qty; else state.cart.push({ key, id, addons: a, qty });
@@ -143,11 +161,11 @@
   /* ---------- Навигация и отрисовка ---------- */
   function sig(el) {
     const d = el.dataset;
-    return [d.act, d.oact, d.id, d.to, d.key, d.in, d.co, d.v].join('|');
+    return [d.act, d.oact, d.id, d.to, d.key, d.in, d.co, d.v, d.adm, d.i, d.f].join('|');
   }
   function refocus(root, s) {
     if (!s) return;
-    const el = [...root.querySelectorAll('[data-act],[data-oact],[data-in],[data-co]')].find((x) => sig(x) === s);
+    const el = [...root.querySelectorAll('[data-act],[data-oact],[data-in],[data-co],[data-adm]')].find((x) => sig(x) === s);
     if (el) { el.focus({ preventScroll: true }); caretEnd(el); }
   }
   function caretEnd(el) {
@@ -287,8 +305,8 @@
       : `<span class="price">${money(d.price)}${d.old ? `<s>${money(d.old)}</s>` : ''}</span>`;
     return `<article class="row ${d.out ? 'out' : ''}">
       <button type="button" class="row-main" data-act="dish" data-id="${d.id}">
-        <img class="row-ph" src="img/${d.id}-t.jpg" alt="" width="92" height="92" loading="lazy">
-        <span class="row-txt"><b>${d.name}</b><small>${d.meta}</small>${price}</span>
+        <img class="row-ph" src="${pic(d, true)}" alt="" width="92" height="92" loading="lazy">
+        <span class="row-txt"><b>${esc(d.name)}</b><small>${esc(d.meta)}</small>${price}</span>
       </button>${ctl}
     </article>`;
   }
@@ -296,14 +314,15 @@
   function menuBody() {
     const q = ui.q.trim().toLowerCase();
     if (q) {
-      const found = DISHES.filter((d) => (d.name + ' ' + d.desc).toLowerCase().includes(q));
+      const found = shown().filter((d) => (d.name + ' ' + d.desc).toLowerCase().includes(q));
       return found.length
         ? `<h2>Нашлось: ${found.length}</h2>${found.map(row).join('')}`
         : `<div class="empty">${I.search}<h2>Ничего не нашли</h2><p>По запросу «${esc(ui.q.trim())}» блюд нет. Попробуйте короче: «лосось» или «сет».</p></div>`;
     }
     if (ui.cat !== 'all') {
-      const c = CATS.find((x) => x.id === ui.cat);
-      return `<h2>${c.name}</h2>${DISHES.filter((d) => d.cat === c.id).map(row).join('')}`;
+      const c = cats().find((x) => x.id === ui.cat);
+      if (c) return `<h2>${esc(c.name)}</h2>${shown().filter((d) => d.cat === c.id).map(row).join('')}`;
+      ui.cat = 'all';
     }
     let h = state.intro ? '' : `<p class="intro"><span>Это макет: название, меню, цены и акции — примеры.</span><button type="button" class="link" data-act="intro-ok">Понятно</button></p>`;
     const live = myOrders().find(isLive);
@@ -311,25 +330,33 @@
     if (live) {
       h += `<button type="button" class="strip" data-act="status" data-id="${live.id}"><i class="dot"></i><span><b>${statusTitle(live)}</b><small>Заказ № ${live.num} · открыть</small></span>${I.right}</button>`;
     } else if (last) {
-      h += `<section class="again"><small>В прошлый раз вы брали</small><div class="again-row"><div class="thumbs">${last.items.slice(0, 3).map((it) => `<img src="img/${it.id}-t.jpg" alt="" width="44" height="44">`).join('')}</div>
+      h += `<section class="again"><small>В прошлый раз вы брали</small><div class="again-row"><div class="thumbs">${last.items.slice(0, 3).map((it) => `<img src="${pic(dish(it.id), true)}" alt="" width="44" height="44">`).join('')}</div>
         <button type="button" class="btn btn-primary btn-s" data-act="repeat" data-id="${last.id}">Повторить · ${money(last.subtotal)}</button></div></section>`;
     }
-    const d = dish(HERO);
-    const hq = qtyOf(d.id);
-    h += `<h2>Сегодня советуем</h2>
+    const d = dish(state.menu.hero);
+    if (d && !d.hidden) {
+      const hq = qtyOf(d.id);
+      const ctl = d.out ? '<span class="hero-out">Закончилось на сегодня</span>' : hq ? stepper('dec', 'add', 'id', d.id, hq, d.name) : addBtn(d);
+      h += `<h2>Сегодня советуем</h2>
       <article class="hero">
-        <span class="ghost" aria-hidden="true">${d.name.split(' ')[0]}</span>
-        <h3>${d.name}</h3><p class="meta">${d.meta}</p>
+        <span class="ghost" aria-hidden="true">${esc(d.name.split(' ')[0])}</span>
+        <h3>${esc(d.name)}</h3><p class="meta">${esc(d.meta)}</p>
         <span class="cost">${money(d.price)}</span>
-        <img src="img/${d.id}.jpg" alt="" width="262" height="262">
-        <button type="button" class="hero-open" data-act="dish" data-id="${d.id}" aria-label="Открыть: ${d.name}"></button>
-        ${hq ? stepper('dec', 'add', 'id', d.id, hq, d.name) : addBtn(d)}
-      </article>
-      <button type="button" class="promo-card" data-act="dish" data-id="syrdarya">
+        ${d.img || d.seed ? `<img src="${pic(d)}" alt="" width="262" height="262">` : ''}
+        <button type="button" class="hero-open" data-act="dish" data-id="${d.id}" aria-label="Открыть: ${esc(d.name)}"></button>
+        ${ctl}
+      </article>`;
+    }
+    const promo = promoSet();
+    if (promo) {
+      h += `<button type="button" class="promo-card" data-act="dish" data-id="syrdarya">
         <h3>−15% на сет «Сырдария»</h3><p>${untilSunday()}</p>
-        <img src="img/syrdarya-t.jpg" alt="" width="164" height="116">
+        <img src="${pic(promo, true)}" alt="" width="164" height="116">
       </button>`;
-    CATS.forEach((c) => { h += `<h2>${c.name}</h2>${DISHES.filter((x) => x.cat === c.id).map(row).join('')}`; });
+    }
+    const list = shown();
+    if (!list.length) h += `<div class="empty">${I.search}<h2>Меню пока пустое</h2><p>Ресторан ещё не добавил блюда. Загляните чуть позже.</p></div>`;
+    cats().forEach((c) => { h += `<h2>${esc(c.name)}</h2>${list.filter((x) => x.cat === c.id).map(row).join('')}`; });
     return h;
   }
 
@@ -348,7 +375,7 @@
           <span class="eta">${pick ? '20 мин' : '35 мин'}</span>
         </header>
         <label class="search">${I.search}<input type="search" data-in="q" placeholder="Найти ролл или сет" value="${esc(ui.q)}" aria-label="Поиск по меню" autocomplete="off" enterkeyhint="search"></label>
-        <nav class="chips" aria-label="Категории">${chip('all', 'Всё')}${CATS.map((x) => chip(x.id, x.name)).join('')}</nav>
+        <nav class="chips" aria-label="Категории">${chip('all', 'Всё')}${cats().map((x) => chip(x.id, esc(x.name))).join('')}</nav>
         <div id="menu-body">${menuBody()}</div>
       </div>`;
     },
@@ -356,10 +383,11 @@
     dish(r) {
       const d = dish(r.id);
       const dr = ui.draft;
-      const opts = d.out ? '' : `<h2>Добавить к блюду</h2>${ADDONS.map((a) => `<label class="opt"><input type="checkbox" data-in="addon" data-v="${a.id}" ${dr.addons.includes(a.id) ? 'checked' : ''}><span>${a.name}</span><em>+${money(a.price)}</em></label>`).join('')}`;
+      const ads = dishAddons(d);
+      const opts = d.out || !ads.length ? '' : `<h2>Добавить к блюду</h2>${ads.map((a) => `<label class="opt"><input type="checkbox" data-in="addon" data-v="${a.id}" ${dr.addons.includes(a.id) ? 'checked' : ''}><span>${esc(a.name)}</span><em>${a.price ? '+' + money(a.price) : 'бесплатно'}</em></label>`).join('')}`;
       return `<div class="scroll">
-        <div class="dish-ph"><img src="img/${d.id}.jpg" alt=""><button type="button" class="ib" data-act="back" aria-label="Назад в меню">${I.back}</button></div>
-        <h1>${d.name}</h1><p class="dish-meta">${d.meta}</p>${d.old ? `<p class="dish-old"><b>${money(d.price)}</b><s>${money(d.old)}</s><span>−15% ${untilSunday().toLowerCase()}</span></p>` : ''}<p class="dish-desc">${d.desc}</p>${opts}
+        <div class="dish-ph"><img src="${pic(d)}" alt=""><button type="button" class="ib" data-act="back" aria-label="Назад в меню">${I.back}</button></div>
+        <h1>${esc(d.name)}</h1><p class="dish-meta">${esc(d.meta)}</p>${d.old ? `<p class="dish-old"><b>${money(d.price)}</b><s>${money(d.old)}</s><span>−15% ${untilSunday().toLowerCase()}</span></p>` : ''}<p class="dish-desc">${esc(d.desc)}</p>${opts}
       </div><div class="bar" id="dish-bar">${dishBar()}</div>`;
     },
 
@@ -370,7 +398,7 @@
       }
       const lines = state.cart.map((it) => {
         const d = dish(it.id);
-        return `<div class="line"><img src="img/${d.id}-t.jpg" alt="" width="64" height="64"><span class="line-txt"><b>${d.name}</b>${it.addons.length ? `<small>${it.addons.map((a) => addon(a).name).join(', ')}</small>` : ''}<span class="price">${money(unit(it) * it.qty)}</span></span>${stepper('cdec', 'cinc', 'key', it.key, it.qty, d.name)}</div>`;
+        return `<div class="line"><img src="${pic(d, true)}" alt="" width="64" height="64"><span class="line-txt"><b>${esc(d.name)}</b>${it.addons.length ? `<small>${it.addons.map((a) => esc(addon(a).name)).join(', ')}</small>` : ''}<span class="price">${money(unit(it) * it.qty)}</span></span>${stepper('cdec', 'cinc', 'key', it.key, it.qty, d.name)}</div>`;
       }).join('');
       const promo = state.promo
         ? `<div class="promo-on"><span>${state.promo} · −${PROMOS[state.promo]}%</span><button type="button" class="ib" data-act="promo-off" aria-label="Убрать промокод">${I.close}</button></div>`
@@ -467,7 +495,7 @@
         <div class="st-head"><h1>${statusTitle(o)}</h1><p class="eta-big">${statusSub(o)}</p></div>
         ${steps}
         <h2>Что в заказе</h2>
-        ${o.items.map((it) => `<div class="line"><img src="img/${it.id}-t.jpg" alt="" width="64" height="64"><span class="line-txt"><b>${it.qty > 1 ? it.qty + ' × ' : ''}${it.name}</b>${it.addons.length ? `<small>${it.addons.join(', ')}</small>` : ''}</span><span class="price">${money(it.sum)}</span></div>`).join('')}
+        ${o.items.map((it) => `<div class="line"><img src="${pic(dish(it.id), true)}" alt="" width="64" height="64"><span class="line-txt"><b>${it.qty > 1 ? it.qty + ' × ' : ''}${esc(it.name)}</b>${it.addons.length ? `<small>${esc(it.addons.join(', '))}</small>` : ''}</span><span class="price">${money(it.sum)}</span></div>`).join('')}
         <dl class="kv"><div><dt>Куда</dt><dd>${addr}</dd></div><div><dt>Оплата</dt><dd>${payText(o)}${cancelled && o.paid ? '. Деньги возвращаем' : ''}</dd></div><div><dt>Итого</dt><dd><b>${money(o.total)}</b></dd></div></dl>
         <div class="stack">${actions}</div>
       </div>`;
@@ -493,7 +521,7 @@
     promos() {
       const on = state.promo === 'РИС10';
       return `<div class="scroll"><header class="top"><h1>Акции</h1></header>
-        <article class="offer offer-set"><h3>−15% на сет «Сырдария»</h3><p>${untilSunday()}. 32 штуки за ${money(8900)} вместо ${money(10470)}.</p><img src="img/syrdarya.jpg" alt="" width="220" height="176"><button type="button" class="btn btn-s" data-act="dish" data-id="syrdarya">Смотреть сет</button></article>
+        ${promoSet() ? `<article class="offer offer-set"><h3>−15% на сет «Сырдария»</h3><p>${untilSunday()}. ${money(promoSet().price)} вместо ${money(promoSet().old)}.</p><img src="${pic(promoSet())}" alt="" width="220" height="176"><button type="button" class="btn btn-s" data-act="dish" data-id="syrdarya">Смотреть сет</button></article>` : ''}
         <article class="offer offer-code"><h3>−10% на первый заказ в приложении</h3><p>Введите промокод в корзине или примените его сразу.</p><span class="code">РИС10</span><button type="button" class="btn btn-s" data-act="promo-take" ${on ? 'disabled' : ''}>${on ? 'Промокод применён' : 'Применить к корзине'}</button></article>
         <article class="offer offer-free"><h3>Доставка 0&nbsp;₸ от ${money(FREE_FROM)}</h3><p>Если заказ меньше — ${money(FEE)} по городу.</p></article>
       </div>`;
@@ -517,7 +545,7 @@
         ${sw('status', 'Статус заказа', 'Принят, в пути, доставлен')}${sw('promo', 'Акции и скидки', 'Не чаще раза в неделю')}
         ${u ? '<div class="stack"><button type="button" class="btn btn-line" data-act="logout">Выйти</button></div>' : ''}
         <div class="demo"><p>Это макет. Название, меню и цены условные.</p>
-          <button type="button" class="btn btn-quiet btn-s only-mobile" data-act="to-operator">Показать экран оператора</button>
+          <button type="button" class="btn btn-quiet btn-s only-mobile" data-act="to-operator">Показать экран ресторана</button>
           <button type="button" class="btn btn-quiet btn-s" data-act="reset">Начать макет заново</button>
         </div>
       </div>`;
@@ -528,7 +556,7 @@
     const dr = ui.draft;
     const d = dish(dr.id);
     if (d.out) return '<button type="button" class="btn" disabled>Закончилось на сегодня</button>';
-    const sum = (d.price + dr.addons.reduce((s, a) => s + addon(a).price, 0)) * dr.qty;
+    const sum = (d.price + dr.addons.reduce((s, a) => s + (addon(a) ? addon(a).price : 0), 0)) * dr.qty;
     return `${stepper('dq-dec', 'dq-inc', 'id', d.id, dr.qty, d.name)}<button type="button" class="btn btn-primary" data-act="draft-add">В корзину · ${money(sum)}</button>`;
   }
 
@@ -993,7 +1021,7 @@
         ${o.courier ? `<div class="wide"><dt>Курьер</dt><dd>${esc(o.courier)}</dd></div>` : ''}
       </dl>
       <table class="op-items">
-        <tbody>${o.items.map((it) => `<tr><td>${it.qty} ×</td><td>${it.name}${it.addons.length ? `<small>${it.addons.join(', ')}</small>` : ''}</td><td>${money(it.sum)}</td></tr>`).join('')}</tbody>
+        <tbody>${o.items.map((it) => `<tr><td>${it.qty} ×</td><td>${esc(it.name)}${it.addons.length ? `<small>${esc(it.addons.join(', '))}</small>` : ''}</td><td>${money(it.sum)}</td></tr>`).join('')}</tbody>
         <tfoot>
           ${o.discount ? `<tr><td></td><td>Скидка ${esc(o.promo || '')}</td><td>−${money(o.discount)}</td></tr>` : ''}
           <tr><td></td><td>${pick ? 'Самовывоз' : 'Доставка'}</td><td>${money(o.fee)}</td></tr>
@@ -1008,6 +1036,8 @@
     const act = document.activeElement;
     const s = act && op.contains(act) && act.dataset ? sig(act) : null;
     const p = ui.op;
+    const menu = p.tab === 'menu';
+    const was = { k: op.dataset.k, tab: op.dataset.tab, list: ($('.op-list', op) || {}).scrollTop || 0, det: ($('.op-detail', op) || {}).scrollTop || 0 };
     const all = state.orders;
     const groups = [
       ['Новые', all.filter((o) => o.status === 'new')],
@@ -1022,26 +1052,400 @@
       <span class="r3"><span class="otag ${o.status}">${o.status === 'done' && o.mode === 'pickup' ? 'Выдан' : OP_LABEL[o.status]}</span><span>${money(o.total)}</span></span>
     </button>`;
     const list = groups.map(([title, arr]) => (arr.length ? `<h2>${title} · ${arr.length}</h2>${arr.map(item).join('')}` : '')).join('');
-    op.dataset.pane = p.pane;
-    op.innerHTML = `<header class="op-top">
-        <button type="button" class="op-back" data-oact="list" aria-label="К списку заказов">${I.back}</button>
-        <h1>Заказы</h1>
-        <span class="cnt">Новых: <b>${groups[0][1].length}</b> · В работе: <b>${groups[1][1].length}</b></span>
-        <time>${hhmm(Date.now())}</time>
-        <button type="button" class="op-tophone" data-oact="phone">К телефону</button>
-      </header>
-      <div class="op-body">
+    const fresh = groups[0][1].length;
+    const tabBtn = (id, label, extra = '') => `<button type="button" data-oact="tab" data-id="${id}" aria-pressed="${p.tab === id}">${label}${extra}</button>`;
+    const body = menu ? admBody() : `<div class="op-body">
         <nav class="op-list" aria-label="Очередь заказов">${list}</nav>
         <section class="op-detail" aria-label="Заказ">${sel ? opDetail(sel) : '<p class="op-empty">Заказов пока нет. Новый заказ появится здесь сам.</p>'}</section>
       </div>`;
+    const pane = menu && p.adm.sec !== 'dishes' ? 'solo' : p.pane === 'solo' ? 'list' : p.pane;
+    const k = menu ? 'menu|' + p.adm.sec + '|' + p.adm.sel : 'orders|' + p.sel;
+    op.dataset.pane = pane;
+    op.dataset.tab = p.tab;
+    op.dataset.k = k;
+    op.innerHTML = `<header class="op-top">
+        <button type="button" class="op-back" data-oact="list" aria-label="${menu ? 'К списку блюд' : 'К списку заказов'}">${I.back}</button>
+        <h1>${menu ? (p.adm.sel === 'new' ? 'Новое блюдо' : 'Блюдо') : 'Заказ'}</h1>
+        <div class="op-tabs" role="group" aria-label="Раздел">${tabBtn('orders', 'Заказы', menu && fresh ? `<i class="badge" aria-label="новых: ${fresh}">${fresh}</i>` : '')}${tabBtn('menu', 'Меню')}</div>
+        ${menu ? '' : `<span class="cnt">Новых: <b>${fresh}</b> · В работе: <b>${groups[1][1].length}</b></span>`}
+        <time>${hhmm(Date.now())}</time>
+        <button type="button" class="op-tophone" data-oact="phone">К телефону</button>
+      </header>${body}`;
     p.arrived = null;
+    if (was.tab === p.tab) { const l = $('.op-list', op); if (l) l.scrollTop = was.list; }
+    if (was.k === k) { const d = $('.op-detail', op); if (d) d.scrollTop = was.det; }
     refocus(op, s);
+  }
+
+  /* ---------- Раздел «Меню»: блюда, добавки, категории ---------- */
+  const plural = (n, one, few, many) => (n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? few : many);
+  const admDirty = () => { const a = ui.op.adm; return !!a.draft && JSON.stringify(a.draft) !== a.base; };
+  function admOpenDish(id) {
+    const a = ui.op.adm;
+    const m = state.menu;
+    const d = id === 'new' ? null : dish(id);
+    const dr = d
+      ? { id: d.id, name: d.name, cat: d.cat, price: String(d.price), old: d.old ? String(d.old) : '', meta: d.meta || '', desc: d.desc || '', out: !!d.out, hidden: !!d.hidden, hero: m.hero === d.id, img: d.img || '', seed: !!d.seed, addons: [...(d.addons || [])] }
+      : { id: 'new', name: '', cat: (m.categories[0] || {}).id || '', price: '', old: '', meta: '', desc: '', out: false, hidden: false, hero: false, img: '', seed: false, addons: m.addons.map((x) => x.id) };
+    Object.assign(a, { sec: 'dishes', sel: id, draft: dr, base: JSON.stringify(dr), err: {}, confirm: null, next: null });
+    if (d) a.lastDish = id;
+  }
+  function admOpenSec(sec) {
+    const a = ui.op.adm;
+    const m = state.menu;
+    if (sec === 'dishes') {
+      const d = dish(a.lastDish) || m.dishes[0];
+      if (d) admOpenDish(d.id);
+      else Object.assign(a, { sec, sel: null, draft: null, base: '', err: {}, confirm: null, next: null });
+      return;
+    }
+    const dr = { list: sec === 'addons' ? m.addons.map((x) => ({ id: x.id, name: x.name, price: String(x.price) })) : m.categories.map((x) => ({ id: x.id, name: x.name })) };
+    Object.assign(a, { sec, sel: null, draft: dr, base: JSON.stringify(dr), err: {}, confirm: null, next: null });
+  }
+  /* Уйти с несохранённой правкой нельзя молча: сначала спросим. */
+  function admLeave(fn) {
+    const a = ui.op.adm;
+    if (!admDirty()) { fn(); return; }
+    a.confirm = 'leave';
+    a.next = fn;
+    renderOp();
+  }
+  /* После правки меню корзина и открытые экраны телефона не должны ссылаться на то, чего уже нет. */
+  function admSync() {
+    state.cart = state.cart.filter((it) => { const d = dish(it.id); return d && !d.hidden; });
+    const merged = [];
+    state.cart.forEach((it) => {
+      const d = dish(it.id);
+      it.addons = it.addons.filter((x) => addon(x) && d.addons.includes(x));
+      it.key = it.id + '|' + it.addons.join(',');
+      const same = merged.find((x) => x.key === it.key);
+      if (same) same.qty += it.qty; else merged.push(it);
+    });
+    state.cart = merged;
+    const alive = (r) => r.name !== 'dish' || (dish(r.id) && !dish(r.id).hidden);
+    ui.stack = ui.stack.filter(alive);
+    if (!alive(ui.route)) ui.route = ui.stack.pop() || { name: 'menu' };
+    if (ui.route.name === 'dish') { const d = dish(ui.route.id); ui.draft.addons = ui.draft.addons.filter((x) => addon(x) && d.addons.includes(x)); }
+    const ok = save();
+    renderApp(true);
+    return ok;
+  }
+  function admSaved(note) {
+    const a = ui.op.adm;
+    a.saved = Date.now();
+    a.note = note;
+  }
+  function admSaveDish() {
+    const a = ui.op.adm;
+    const dr = a.draft;
+    const m = state.menu;
+    const e = {};
+    const name = dr.name.trim();
+    const price = parseInt(dr.price, 10) || 0;
+    const old = parseInt(dr.old, 10) || 0;
+    if (!name) e.name = 'Напишите название блюда.';
+    if (!price) e.price = 'Укажите цену.';
+    if (old && price && old <= price) e.old = 'Должна быть больше цены. Если скидки нет, оставьте пустым.';
+    if (!m.categories.some((c) => c.id === dr.cat)) e.cat = 'Выберите категорию.';
+    if (Object.keys(e).length) {
+      Object.assign(a, { err: e, confirm: null, next: null });
+      renderOp();
+      const bad = $('#op .ofield.bad input, #op .ofield.bad select');
+      if (bad) bad.focus();
+      return false;
+    }
+    const isNew = dr.id === 'new';
+    const prev = isNew ? null : dish(dr.id);
+    const d = { id: isNew ? 'd' + Date.now().toString(36) : dr.id, cat: dr.cat, name, meta: dr.meta.trim(), price, desc: dr.desc.trim(), out: dr.out, hidden: dr.hidden, seed: dr.seed, addons: dr.addons.filter((x) => addon(x)) };
+    if (old) d.old = old;
+    if (dr.img) d.img = dr.img;
+    if (isNew) m.dishes.push(d); else m.dishes[m.dishes.indexOf(prev)] = d;
+    if (dr.hero) m.hero = d.id; else if (m.hero === d.id) m.hero = null;
+    let photoErr = '';
+    if (!admSync() && d.img && d.img !== (prev && prev.img)) {
+      if (prev && prev.img) d.img = prev.img; else delete d.img;
+      d.seed = prev ? !!prev.seed : false;
+      photoErr = 'Фото не поместилось в память макета, остальное сохранено. В готовой админке такого ограничения не будет.';
+      admSync();
+    }
+    admOpenDish(d.id);
+    if (photoErr) a.err = { photo: photoErr };
+    admSaved(isNew ? 'Блюдо добавлено. В приложении оно уже есть.' : 'Сохранено. В приложении уже обновилось.');
+    renderOp();
+    return true;
+  }
+  function admSaveList() {
+    const a = ui.op.adm;
+    const m = state.menu;
+    const add = a.sec === 'addons';
+    const e = {};
+    a.draft.list.forEach((x, i) => { if (!x.name.trim()) e['n' + i] = 1; if (add && x.price === '') e['p' + i] = 1; });
+    if (Object.keys(e).length) e.all = add ? 'Заполните название и цену в выделенных строках. Если добавка бесплатная, поставьте 0.' : 'Заполните названия в выделенных строках.';
+    else if (!add && !a.draft.list.length) e.all = 'Нужна хотя бы одна категория, иначе блюдам негде лежать.';
+    if (e.all) { Object.assign(a, { err: e, confirm: null, next: null }); renderOp(); return false; }
+    if (add) {
+      const next = a.draft.list.map((x) => ({ id: x.id, name: x.name.trim(), price: parseInt(x.price, 10) || 0 }));
+      const fresh = next.filter((x) => !m.addons.some((y) => y.id === x.id)).map((x) => x.id);
+      m.addons = next;
+      m.dishes.forEach((d) => { d.addons = (d.addons || []).filter((id) => next.some((x) => x.id === id)).concat(fresh); });
+    } else {
+      m.categories = a.draft.list.map((x) => ({ id: x.id, name: x.name.trim() }));
+    }
+    admSync();
+    admOpenSec(a.sec);
+    admSaved('Сохранено. В приложении уже обновилось.');
+    renderOp();
+    return true;
+  }
+  function admDeleteDish() {
+    const a = ui.op.adm;
+    const m = state.menu;
+    m.dishes = m.dishes.filter((d) => d.id !== a.sel);
+    if (m.hero === a.sel) m.hero = null;
+    a.lastDish = null;
+    admSync();
+    admOpenSec('dishes');
+    admSaved('Блюдо удалено из меню.');
+    ui.op.pane = 'list';
+    renderOp();
+  }
+  /* Фото уменьшаем прямо в браузере: длинная сторона до 720 px, JPEG. */
+  function admPhoto(file) {
+    const a = ui.op.adm;
+    if (!a.draft || a.sec !== 'dishes' || !file) return;
+    const fail = (text) => { a.err = Object.assign({}, a.err, { photo: text }); renderOp(); };
+    if (!/^image\//.test(file.type)) { fail('Это не картинка. Нужен файл JPG или PNG.'); return; }
+    const url = URL.createObjectURL(file);
+    const im = new Image();
+    im.onload = () => {
+      const k = Math.min(1, 720 / Math.max(im.width, im.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(im.width * k);
+      c.height = Math.round(im.height * k);
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      a.draft.img = c.toDataURL('image/jpeg', 0.8);
+      delete a.err.photo;
+      a.saved = 0;
+      renderOp();
+    };
+    im.onerror = () => { URL.revokeObjectURL(url); fail('Не получилось открыть файл. Попробуйте другое фото.'); };
+    im.src = url;
+  }
+  function admInput(t) {
+    const a = ui.op.adm;
+    const k = t.dataset.adm;
+    if (k === 'q') { a.q = t.value; $('#adm-rows').innerHTML = admRows(); return; }
+    const dr = a.draft;
+    if (!dr) return;
+    if (k === 'file') { admPhoto(t.files[0]); t.value = ''; return; }
+    if (k === 'addon') dr.addons = t.checked ? [...new Set([...dr.addons, t.dataset.id])] : dr.addons.filter((x) => x !== t.dataset.id);
+    else if (k === 'row') {
+      if (t.dataset.f === 'price') t.value = t.value.replace(/\D/g, '').slice(0, 6);
+      dr.list[+t.dataset.i][t.dataset.f] = t.value;
+    } else {
+      if (k === 'price' || k === 'old') t.value = t.value.replace(/\D/g, '').slice(0, 7);
+      dr[k] = t.value;
+    }
+    a.saved = 0;
+    const bar = $('#adm-act');
+    if (bar) bar.innerHTML = admBarHtml();
+  }
+  function admBarHtml() {
+    const a = ui.op.adm;
+    const dirty = admDirty();
+    const isDish = a.sec === 'dishes';
+    if (a.confirm === 'delete') {
+      return `<p>Удалить «${esc(dish(a.sel).name)}»? Блюдо пропадёт из меню и из корзин клиентов. В уже сделанных заказах оно останется.</p>
+        <button type="button" class="obtn obtn-bad" data-oact="adm-del-yes">Да, удалить</button><button type="button" class="obtn obtn-quiet" data-oact="adm-keep">Оставить</button>`;
+    }
+    if (a.confirm === 'leave') {
+      return `<p>Изменения не сохранены. Что с ними сделать?</p>
+        <button type="button" class="obtn obtn-main" data-oact="adm-leave-save">Сохранить</button><button type="button" class="obtn obtn-quiet" data-oact="adm-leave-drop">Не сохранять</button><button type="button" class="obtn obtn-quiet" data-oact="adm-keep">Остаться</button>`;
+    }
+    const note = a.err.all ? `<p class="bad" role="alert">${a.err.all}</p>` : !dirty && a.saved ? `<p class="ok" role="status">${a.note}</p>` : '';
+    return `${note}<button type="button" class="obtn obtn-main" data-oact="adm-save" ${dirty ? '' : 'disabled'}>${isDish && a.sel === 'new' ? 'Добавить в меню' : 'Сохранить'}</button>
+      ${dirty ? '<button type="button" class="obtn obtn-quiet" data-oact="adm-reset">Отменить изменения</button>' : ''}
+      ${isDish && a.sel !== 'new' ? '<button type="button" class="obtn obtn-bad" data-oact="adm-del">Удалить</button>' : ''}`;
+  }
+  function admRows() {
+    const a = ui.op.adm;
+    const m = state.menu;
+    const q = a.q.trim().toLowerCase();
+    const rowHtml = (d) => {
+      const tags = [d.out && '<span class="otag cancelled">Закончилось</span>', d.hidden && '<span class="otag">Скрыто</span>', m.hero === d.id && '<span class="otag new">Советуем</span>'].filter(Boolean).join('');
+      return `<div class="adm-row ${d.hidden ? 'is-hidden' : ''}" ${d.id === a.sel ? 'aria-current="true"' : ''}>
+        <button type="button" class="adm-main" data-oact="adm-sel" data-id="${d.id}">
+          ${d.img || d.seed ? `<img class="adm-th" src="${pic(d, true)}" alt="" width="48" height="48" loading="lazy">` : `<span class="adm-th none">${I.photo}</span>`}
+          <span class="t"><b>${esc(d.name)}</b><small>${money(d.price)}${d.meta ? ' · ' + esc(d.meta) : ''}</small>${tags ? `<span class="tags">${tags}</span>` : ''}</span>
+        </button>
+        <button type="button" class="adm-stop" role="switch" aria-checked="${!d.out}" aria-label="В наличии: ${esc(d.name)}" title="В наличии сегодня" data-oact="adm-stock" data-id="${d.id}"><i class="osw" aria-hidden="true"></i></button>
+      </div>`;
+    };
+    let h = a.sel === 'new' ? `<div class="adm-row" aria-current="true"><span class="adm-main"><span class="adm-th none">${I.plus}</span><span class="t"><b>Новое блюдо</b><small>Ещё не сохранено</small></span></span></div>` : '';
+    const list = m.dishes.filter((d) => !q || d.name.toLowerCase().includes(q));
+    if (!list.length) return h + `<p class="adm-none">${q ? `По запросу «${esc(a.q.trim())}» блюд нет.` : 'В меню пока нет блюд. Нажмите «Добавить блюдо».'}</p>`;
+    m.categories.forEach((c) => {
+      const arr = list.filter((d) => d.cat === c.id);
+      if (arr.length) h += `<h2>${esc(c.name)} · ${arr.length}</h2>${arr.map(rowHtml).join('')}`;
+    });
+    return h;
+  }
+  function admDishForm() {
+    const a = ui.op.adm;
+    const dr = a.draft;
+    const e = a.err;
+    const m = state.menu;
+    const field = (key, label, o = {}) => `<label class="ofield ${e[key] ? 'bad' : ''} ${o.cls || ''}"><span>${label}</span>${o.area
+      ? `<textarea data-adm="${key}" placeholder="${o.ph || ''}">${esc(dr[key])}</textarea>`
+      : `<input type="text" data-adm="${key}" value="${esc(dr[key])}" placeholder="${o.ph || ''}" ${o.num ? 'inputmode="numeric"' : ''} autocomplete="off">`}${e[key] ? `<small class="oerr" role="alert">${e[key]}</small>` : o.hint ? `<small class="ohint">${o.hint}</small>` : ''}</label>`;
+    const sw = (key, on, title, sub) => `<button type="button" class="orow" role="switch" aria-checked="${on}" data-oact="adm-toggle" data-id="${key}"><span><b>${title}</b><small>${sub}</small></span><i class="osw" aria-hidden="true"></i></button>`;
+    const src = dr.img || (dr.seed ? `img/${dr.id}.jpg` : '');
+    const hero = dish(m.hero);
+    const heroSub = dr.hero ? 'Большая карточка вверху меню. Такое блюдо одно.' : hero && hero.id !== dr.id ? `Большая карточка вверху меню. Сейчас там «${esc(hero.name)}» — включите, и заменим.` : 'Большая карточка вверху меню. Сейчас там пусто.';
+    return `<div class="op-d-scroll adm-form">
+      <div class="op-d-head"><h2>${dr.id === 'new' ? 'Новое блюдо' : esc(dish(dr.id).name)}</h2></div>
+      <div class="adm-grid">
+        <div class="adm-photo">
+          <div class="ph ${src ? 'has' : ''}">${src ? `<img src="${src}" alt="Фото блюда">` : `<span>${I.photo}Фото пока нет.<br>Перетащите файл сюда</span>`}</div>
+          <div class="adm-photo-act"><label class="obtn obtn-quiet obtn-s adm-file">${src ? 'Заменить' : 'Загрузить фото'}<input type="file" class="vh" accept="image/*" data-adm="file"></label>${src ? '<button type="button" class="obtn obtn-quiet obtn-s" data-oact="adm-photo-off">Убрать</button>' : ''}</div>
+          ${e.photo ? `<small class="oerr" role="alert">${e.photo}</small>` : '<small class="ohint">JPG или PNG, блюдо по центру кадра.</small>'}
+        </div>
+        <div class="adm-fields">
+          ${field('name', 'Название', { ph: 'Например: Филадельфия' })}
+          <label class="ofield ${e.cat ? 'bad' : ''}"><span>Категория</span><select data-adm="cat">${m.categories.map((c) => `<option value="${c.id}" ${c.id === dr.cat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>${e.cat ? `<small class="oerr" role="alert">${e.cat}</small>` : ''}</label>
+          ${field('desc', 'Описание', { area: true, ph: 'Из чего блюдо и на сколько человек' })}
+        </div>
+      </div>
+      <div class="adm-three">
+        ${field('meta', 'Порция', { ph: '8 шт · 260 г' })}
+        ${field('price', 'Цена, ₸', { num: true, ph: '0' })}
+        ${field('old', 'Цена до скидки, ₸', { num: true, ph: 'Нет скидки', hint: 'Покажем зачёркнутой рядом с ценой.' })}
+      </div>
+      <h3>Показ в приложении</h3>
+      ${sw('out', !dr.out, 'В наличии сегодня', 'Выключите, когда блюдо закончилось: в меню останется, но заказать нельзя.')}
+      ${sw('hidden', !dr.hidden, 'Показывать в меню', 'Выключите, чтобы убрать блюдо из меню, не удаляя его.')}
+      ${sw('hero', dr.hero, 'Сегодня советуем', heroSub)}
+      <h3>Добавки к блюду</h3>
+      ${m.addons.length ? `<div class="ochecks">${m.addons.map((x) => `<label class="ocheck"><input type="checkbox" data-adm="addon" data-id="${x.id}" ${dr.addons.includes(x.id) ? 'checked' : ''}><span>${esc(x.name)}</span><em>${x.price ? '+' + money(x.price) : 'бесплатно'}</em></label>`).join('')}</div>` : '<p class="ohint">Добавок пока нет.</p>'}
+      <button type="button" class="olink" data-oact="adm-sec" data-id="addons">Изменить список добавок и цены</button>
+    </div><div class="op-act" id="adm-act">${admBarHtml()}</div>`;
+  }
+  function admListForm() {
+    const a = ui.op.adm;
+    const m = state.menu;
+    const e = a.err;
+    const add = a.sec === 'addons';
+    const n = a.draft.list.length;
+    const rows = a.draft.list.map((x, i) => {
+      const cnt = add ? m.dishes.filter((d) => (d.addons || []).includes(x.id)).length : m.dishes.filter((d) => d.cat === x.id).length;
+      const isNew = !(add ? m.addons : m.categories).some((y) => y.id === x.id);
+      const cntText = isNew ? (add ? 'добавим ко всем блюдам' : 'новая') : add ? (cnt ? 'в ' + cnt + ' ' + plural(cnt, 'блюде', 'блюдах', 'блюдах') : 'нигде не предлагается') : cnt ? cnt + ' ' + plural(cnt, 'блюдо', 'блюда', 'блюд') : 'пустая';
+      const nm = esc(x.name.trim()) || 'строка ' + (i + 1);
+      return `<div class="adm-line ${add ? '' : 'cat'}">
+        ${add ? '' : `<span class="adm-ord"><button type="button" class="oib" data-oact="adm-row-up" data-i="${i}" aria-label="Выше: ${nm}" ${i ? '' : 'disabled'}>${I.up}</button><button type="button" class="oib" data-oact="adm-row-down" data-i="${i}" aria-label="Ниже: ${nm}" ${i < n - 1 ? '' : 'disabled'}>${I.down}</button></span>`}
+        <label class="ofield ${e['n' + i] ? 'bad' : ''}"><span class="vh">Название</span><input type="text" data-adm="row" data-i="${i}" data-f="name" value="${esc(x.name)}" placeholder="${add ? 'Например: Соевый соус' : 'Например: Горячее'}" autocomplete="off"></label>
+        ${add ? `<label class="ofield ${e['p' + i] ? 'bad' : ''}"><span class="vh">Цена, ₸</span><input type="text" data-adm="row" data-i="${i}" data-f="price" value="${esc(x.price)}" placeholder="0" inputmode="numeric" autocomplete="off"></label>` : ''}
+        <span class="adm-cnt">${cntText}</span>
+        <button type="button" class="oib bad" data-oact="adm-row-del" data-i="${i}" aria-label="Удалить: ${nm}" ${!add && cnt ? 'disabled' : ''}>${I.trash}</button>
+      </div>`;
+    }).join('');
+    return `<div class="op-d-scroll adm-table">
+      <div class="op-d-head"><h2>${add ? 'Добавки' : 'Категории'}</h2></div>
+      <p class="ohint lead">${add
+        ? 'Соусы, имбирь и всё, что клиент докладывает к блюду. К каким блюдам предлагать добавку, отмечается в карточке блюда.'
+        : 'Разделы меню в том порядке, в каком их видит клиент. Категорию с блюдами удалить нельзя: сначала перенесите блюда в другую.'}</p>
+      ${n ? `<div class="adm-line head ${add ? '' : 'cat'}">${add ? '' : '<span>Порядок</span>'}<span>Название</span>${add ? '<span>Цена, ₸</span>' : ''}<span class="adm-cnt">${add ? 'Где предлагается' : 'Блюд'}</span><span></span></div>` : ''}
+      ${rows || `<p class="adm-none">${add ? 'Добавок пока нет.' : 'Категорий пока нет.'}</p>`}
+      <button type="button" class="obtn obtn-quiet obtn-s adm-addrow" data-oact="adm-row-add">${I.plus}${add ? 'Добавить добавку' : 'Добавить категорию'}</button>
+    </div><div class="op-act" id="adm-act">${admBarHtml()}</div>`;
+  }
+  function admBody() {
+    const a = ui.op.adm;
+    const seg = (id, label) => `<button type="button" data-oact="adm-sec" data-id="${id}" aria-pressed="${a.sec === id}">${label}</button>`;
+    const bar = `<div class="adm-bar"><div class="op-tabs adm-seg" role="group" aria-label="Что редактировать">${seg('dishes', 'Блюда')}${seg('addons', 'Добавки')}${seg('cats', 'Категории')}</div>${a.sec === 'dishes' ? `<button type="button" class="obtn obtn-quiet obtn-s" data-oact="adm-new">${I.plus}Добавить блюдо</button>` : ''}</div>`;
+    if (a.sec !== 'dishes') return `${bar}<div class="op-body one"><section class="op-detail" aria-label="${a.sec === 'addons' ? 'Добавки' : 'Категории'}">${admListForm()}</section></div>`;
+    return `${bar}<div class="op-body adm">
+        <nav class="op-list" aria-label="Блюда"><label class="adm-search">${I.search}<input type="search" data-adm="q" value="${esc(a.q)}" placeholder="Найти блюдо" aria-label="Найти блюдо" autocomplete="off"></label><p class="adm-colhead" aria-hidden="true"><span>Блюдо</span><span>В наличии</span></p><div id="adm-rows">${admRows()}</div></nav>
+        <section class="op-detail" aria-label="Блюдо">${a.draft ? admDishForm() : '<p class="op-empty">В меню пока нет блюд. Нажмите «Добавить блюдо».</p>'}</section>
+      </div>`;
   }
 
   const selOrder = () => state.orders.find((o) => o.id === ui.op.sel);
   const OACT = {
     sel: (el) => { ui.op.sel = el.dataset.id; ui.op.pane = 'detail'; ui.op.confirm = false; ui.op.courier = null; renderOp(); },
-    list: () => { ui.op.pane = 'list'; renderOp(); },
+    list: () => {
+      if (ui.op.tab === 'menu') { admLeave(() => { if (ui.op.adm.sel === 'new') admOpenSec('dishes'); ui.op.pane = 'list'; renderOp(); }); return; }
+      ui.op.pane = 'list';
+      renderOp();
+    },
+    tab: (el) => {
+      const id = el.dataset.id;
+      if (id === ui.op.tab) return;
+      const open = () => { ui.op.tab = id; ui.op.pane = 'list'; if (id === 'menu') admOpenSec('dishes'); renderOp(); };
+      if (ui.op.tab === 'menu') admLeave(open); else open();
+    },
+    'adm-sec': (el) => {
+      const id = el.dataset.id;
+      if (id === ui.op.adm.sec) return;
+      admLeave(() => { admOpenSec(id); ui.op.pane = 'list'; renderOp(); });
+    },
+    'adm-sel': (el) => {
+      const id = el.dataset.id;
+      if (id === ui.op.adm.sel) { ui.op.pane = 'detail'; renderOp(); return; }
+      admLeave(() => { admOpenDish(id); ui.op.pane = 'detail'; renderOp(); });
+    },
+    'adm-new': () => admLeave(() => {
+      admOpenDish('new');
+      ui.op.pane = 'detail';
+      renderOp();
+      const n = $('#op [data-adm="name"]');
+      if (n) n.focus();
+    }),
+    'adm-stock': (el) => {
+      const d = dish(el.dataset.id);
+      const a = ui.op.adm;
+      d.out = !d.out;
+      if (a.draft && a.draft.id === d.id) { const b = JSON.parse(a.base); b.out = d.out; a.base = JSON.stringify(b); a.draft.out = d.out; }
+      admSync();
+      renderOp();
+    },
+    'adm-toggle': (el) => { const a = ui.op.adm; a.draft[el.dataset.id] = !a.draft[el.dataset.id]; a.saved = 0; renderOp(); },
+    'adm-photo-off': () => { const a = ui.op.adm; a.draft.img = ''; a.draft.seed = false; delete a.err.photo; a.saved = 0; renderOp(); },
+    'adm-save': () => { if (ui.op.adm.sec === 'dishes') admSaveDish(); else admSaveList(); },
+    'adm-reset': () => {
+      const a = ui.op.adm;
+      if (a.sec !== 'dishes') admOpenSec(a.sec);
+      else if (a.sel === 'new') { admOpenSec('dishes'); ui.op.pane = 'list'; } else admOpenDish(a.sel);
+      renderOp();
+    },
+    'adm-del': () => { ui.op.adm.confirm = 'delete'; renderOp(); },
+    'adm-del-yes': () => admDeleteDish(),
+    'adm-keep': () => { Object.assign(ui.op.adm, { confirm: null, next: null }); renderOp(); },
+    'adm-leave-save': () => {
+      const a = ui.op.adm;
+      const next = a.next;
+      const ok = a.sec === 'dishes' ? admSaveDish() : admSaveList();
+      if (ok && next) next();
+    },
+    'adm-leave-drop': () => {
+      const a = ui.op.adm;
+      const next = a.next;
+      Object.assign(a, { confirm: null, next: null, draft: null, base: '', err: {} });
+      if (next) next();
+    },
+    'adm-row-add': () => {
+      const a = ui.op.adm;
+      const id = (a.sec === 'addons' ? 'a' : 'c') + Date.now().toString(36);
+      a.draft.list.push(a.sec === 'addons' ? { id, name: '', price: '' } : { id, name: '' });
+      a.saved = 0;
+      renderOp();
+      const inp = $(`#op [data-adm="row"][data-i="${a.draft.list.length - 1}"][data-f="name"]`);
+      if (inp) inp.focus();
+    },
+    'adm-row-del': (el) => { const a = ui.op.adm; a.draft.list.splice(+el.dataset.i, 1); a.err = {}; a.saved = 0; renderOp(); },
+    'adm-row-up': (el) => { const l = ui.op.adm.draft.list; const i = +el.dataset.i; [l[i - 1], l[i]] = [l[i], l[i - 1]]; ui.op.adm.err = {}; renderOp(); },
+    'adm-row-down': (el) => { const l = ui.op.adm.draft.list; const i = +el.dataset.i; [l[i + 1], l[i]] = [l[i], l[i + 1]]; ui.op.adm.err = {}; renderOp(); },
     phone: () => setView('client'),
     accept: () => setStatus(selOrder(), 'cooking'),
     ready: () => setStatus(selOrder(), 'ready'),
@@ -1088,7 +1492,7 @@
         setStatus(o, next);
       });
     }
-    if (ticks % 20 === 0 && operatorVisible()) renderOp();
+    if (ticks % 20 === 0 && operatorVisible() && ui.op.tab !== 'menu') renderOp();
   }
 
   /* ---------- События ---------- */
@@ -1103,12 +1507,18 @@
   document.addEventListener('input', (e) => {
     const t = e.target;
     if (t.dataset.in && IN[t.dataset.in]) IN[t.dataset.in](t, e);
+    else if (t.dataset.adm) admInput(t);
     else if (t.dataset.co) {
       state.co[t.dataset.co] = t.value;
       save();
       if (t.dataset.co === 'street') { const z = $('#zone'); if (z) z.innerHTML = zoneHtml(); }
     }
   });
+  /* Фото блюда можно бросить файлом на рамку. */
+  const dropZone = (e) => (e.target.closest ? e.target.closest('.adm-photo') : null);
+  document.addEventListener('dragover', (e) => { const z = dropZone(e); if (z) { e.preventDefault(); z.classList.add('is-over'); } });
+  document.addEventListener('dragleave', (e) => { const z = dropZone(e); if (z && !z.contains(e.relatedTarget)) z.classList.remove('is-over'); });
+  document.addEventListener('drop', (e) => { const z = dropZone(e); if (!z) return; e.preventDefault(); z.classList.remove('is-over'); admPhoto(e.dataTransfer.files[0]); });
   /* Карта: тянем пальцем или мышью, колесо и клавиши тоже работают. */
   document.addEventListener('pointerdown', (e) => {
     const el = e.target.closest ? e.target.closest('#map') : null;
@@ -1165,7 +1575,8 @@
   });
 
   fit();
-  if (location.hash === '#operator') setView('operator');
+  if (location.hash === '#operator' || location.hash === '#menu') setView('operator');
+  if (location.hash === '#menu') { ui.op.tab = 'menu'; admOpenSec('dishes'); }
   renderApp();
   renderOp();
   tick();
