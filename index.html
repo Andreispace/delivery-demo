@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#141517">
+<meta name="robots" content="noindex">
+<title>Ақ күріш — макет приложения доставки</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="stage" id="stage" data-view="client">
+  <header class="stage-bar">
+    <p class="stage-title"><b>Ақ күріш</b> · макет приложения доставки</p>
+    <div class="stage-switch" role="group" aria-label="Что показать">
+      <button type="button" data-view="client" aria-pressed="true">Телефон клиента</button>
+      <button type="button" data-view="operator" aria-pressed="false">Экран оператора</button>
+    </div>
+    <p class="stage-note">Название, меню, цены и акции условные. Оплата и SMS не настоящие.</p>
+    <button type="button" class="stage-reset" id="reset">Начать заново</button>
+  </header>
+
+  <main class="stage-main">
+    <section class="device device-phone" aria-label="Телефон клиента">
+      <div class="phone-wrap">
+        <div class="phone">
+          <div class="app" id="app">
+            <div class="statusbar" aria-hidden="true">
+              <span id="clock">19:02</span>
+              <span class="sb-icons">
+                <svg viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5" width="3" height="7" rx="1"/><rect x="10" y="2.5" width="3" height="9.5" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg>
+                <svg viewBox="0 0 26 12"><rect x=".5" y=".5" width="21" height="11" rx="3.5" fill="none" stroke="currentColor"/><rect x="2" y="2" width="15" height="8" rx="2"/><rect x="23" y="4" width="2" height="4" rx="1"/></svg>
+              </span>
+            </div>
+            <div id="view"></div>
+            <button type="button" class="sms" id="sms" hidden></button>
+            <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+          </div>
+        </div>
+      </div>
+      <p class="device-cap">Телефон клиента</p>
+    </section>
+
+    <section class="device device-tablet" aria-label="Экран оператора">
+      <div class="tablet-wrap">
+        <div class="tablet"><div class="op" id="op"></div></div>
+      </div>
+      <p class="device-cap">Планшет оператора в ресторане. Оформите заказ в телефоне — он появится здесь. Ведите его кнопками, статус в телефоне меняется.</p>
+    </section>
+  </main>
+</div>
+<script src="data.js"></script>
+<script src="map.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
