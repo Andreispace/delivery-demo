@@ -241,7 +241,8 @@
     const codeOk = !!cp && sub >= (cp.min || 0);
     const discount = codeOk ? Math.round(sub * cp.pct / 100) : 0;
     const goods = sub - discount;
-    const fee = !count || state.co.mode === 'pickup' ? 0 : goods >= b.freeFrom ? 0 : b.fee;
+    /* freeFrom = 0 значит «порога нет»: доставка всегда стоит fee. */
+    const fee = !count || state.co.mode === 'pickup' ? 0 : b.freeFrom && goods >= b.freeFrom ? 0 : b.fee;
     const L = state.loyalty;
     const c = me();
     const ptsMax = L.on && c ? Math.min(c.points, Math.floor(goods * L.payPct / 100)) : 0;
@@ -254,6 +255,7 @@
   const myOrders = () => state.orders.filter((o) => o.mine);
   const isLive = (o) => !['done', 'cancelled'].includes(o.status);
   const people = (n) => 'На ' + n + ' ' + (n === 1 ? 'человека' : 'человек');
+  const feeText = () => { const b = cur(); return !b.fee ? 'Доставка бесплатная.' : b.freeFrom ? `Доставка ${money(b.fee)}, от ${money(b.freeFrom)} — бесплатно.` : `Доставка ${money(b.fee)}.`; };
   const pickupAt = (o) => { const b = br(o ? o.branch : state.branch) || cur(); return b.addr; };
 
   function addToCart(id, adds = [], qty = 1, v = 0) {
@@ -606,7 +608,7 @@
         : `<div class="promo-in"><input type="text" id="promo" placeholder="Промокод" aria-label="Промокод" autocomplete="off" autocapitalize="characters" data-enter="promo-apply"><button type="button" class="btn btn-quiet btn-s" data-act="promo-apply">Применить</button></div>${errLine(ui.promoErr)}`;
       const pick = state.co.mode === 'pickup';
       const b = cur();
-      const hint = !pick && t.fee ? `<p class="hint">Ещё ${money(b.freeFrom - t.goods)} в заказе — и доставка бесплатная.</p>` : '';
+      const hint = !pick && t.fee && b.freeFrom ? `<p class="hint">Ещё ${money(b.freeFrom - t.goods)} в заказе — и доставка бесплатная.</p>` : '';
       return `<div class="scroll">${topBar('Корзина')}${lines}
         <div class="util"><span><b>Приборы и палочки</b><small>${state.cutlery ? people(state.cutlery) : 'Не нужны'}</small></span>${stepper('cut-dec', 'cut-inc', 'id', 'cutlery', state.cutlery, 'приборы')}</div>
         ${promo}
@@ -744,7 +746,7 @@
       return `<div class="scroll"><header class="top"><h1>Акции</h1></header>
         ${bonus}
         ${list.length ? list.map(card).join('') : `<div class="empty">${I.promos}<h2>Сейчас акций нет</h2><p>Когда ресторан запустит новую, она появится здесь.</p></div>`}
-        <article class="offer offer-free"><h3>Доставка 0&nbsp;₸ от ${money(cur().freeFrom)}</h3><p>Если заказ меньше — ${money(cur().fee)} по городу.</p></article>
+        ${cur().fee && cur().freeFrom ? `<article class="offer offer-free"><h3>Доставка 0&nbsp;₸ от ${money(cur().freeFrom)}</h3><p>Если заказ меньше — ${money(cur().fee)} по городу.</p></article>` : ''}
       </div>`;
     },
 
@@ -833,7 +835,7 @@
     const s = state.co.street.trim();
     if (s.length < 3) return '';
     if (isOut(s)) return `<div class="note bad" role="alert"><b>Сюда пока не возим</b>Можно забрать заказ самому: ${esc(pickupAt())}.<button type="button" class="btn btn-quiet btn-s" data-act="mode" data-id="pickup">Выбрать самовывоз</button></div>`;
-    return `<p class="hint ok">Привезём за 35–45 минут. Доставка ${money(cur().fee)}, от ${money(cur().freeFrom)} — бесплатно.</p>`;
+    return `<p class="hint ok">Привезём за 35–45 минут. ${feeText()}</p>`;
   }
   function deliveryScreen(only) {
     const c = state.co;
@@ -970,7 +972,7 @@
         <button type="button" class="btn btn-quiet" data-act="map-pickup">Заберу сам: ${esc(pickupAt())}</button>`;
     }
     const sub = !m.hit ? 'Подвиньте карту, чтобы булавка встала на дом или улицу.'
-      : m.hit.house ? `Привезём за 35–45 минут. Доставка ${money(cur().fee)}, от ${money(cur().freeFrom)} — бесплатно.`
+      : m.hit.house ? `Привезём за 35–45 минут. ${feeText()}`
       : 'Это улица без номера дома. Номер допишете на следующем шаге.';
     return `<p class="map-addr">${title}</p><p class="map-sub">${sub}</p>
       <button type="button" class="btn btn-primary" data-act="map-ok" ${m.hit ? '' : 'disabled'}>Доставить сюда</button>`;
@@ -1431,7 +1433,7 @@
   function admOpenBranch(id) {
     const b = id === 'new' ? null : br(id);
     const dr = b
-      ? { id: b.id, name: b.name, addr: b.addr, hours: b.hours, phone: b.phone, fee: String(b.fee), freeFrom: String(b.freeFrom), on: b.on }
+      ? { id: b.id, name: b.name, addr: b.addr, hours: b.hours, phone: b.phone, fee: String(b.fee), freeFrom: b.freeFrom ? String(b.freeFrom) : '', on: b.on }
       : { id: 'new', name: '', addr: '', hours: '', phone: '', fee: '500', freeFrom: '7000', on: true };
     admSet({ sec: 'branches', sel: id, draft: dr, base: JSON.stringify(dr) });
     if (b) ui.op.adm.last.branches = id;
