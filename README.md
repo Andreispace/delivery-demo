@@ -3,8 +3,8 @@
 Clickable mockup of a food delivery app: customer phone app and a restaurant operator screen.
 Open: https://andreispace.github.io/delivery-demo/
 
-The restaurant name, menu, prices, promos, delivery zone and people are placeholders. Payment and SMS are simulated.
+The menu, prices and dish photos come from the restaurant's own public menu page. Promos, loyalty points, the second branch, stock numbers, the delivery zone and people are placeholders. Payment and SMS are simulated.
 
-- Photos: Unsplash (Unsplash License).
+- Dish photos: the restaurant's own.
 - Map data: © OpenStreetMap contributors, ODbL.
 - Font: Geologica, SIL Open Font License.
